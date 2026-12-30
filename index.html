@@ -25,33 +25,71 @@ canvas{display:none;max-width:100%;max-height:72vh;touch-action:none;cursor:grab
 #guide b{display:block;font-size:15px;color:var(--clay)}
 #empty{text-align:center;color:var(--mute);padding:40px 16px}
 #status,#tip{color:var(--mute);font-size:13px;margin-top:8px}
+#stage{position:relative}
+#ref{position:absolute;padding:5px 12px;font-size:13px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
 #cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:14px}
 .c{background:var(--card);border-left:4px solid;border-radius:8px;padding:10px 12px}
 .c b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
 .c small{color:var(--mute)}
+details,#video,#record{background:var(--card);border-radius:8px;padding:10px 12px;margin-top:10px}
+summary{cursor:pointer;font-weight:600}
+input[type=range]{width:100%}
+input[type=date],input[type=text]{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:100%}
+video{width:100%;max-height:60vh;background:#000}
+dialog{width:min(720px,94vw);max-height:90vh;border:0;border-radius:12px;padding:14px;margin:auto}
+.row{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:8px 0;font-size:13px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
-<h1>요가 각도 기록 <small>v3</small></h1>
+<h1>요가 각도 기록 <small>v6</small></h1>
 <div class="bar">
-  <label class="btn primary">사진 올리기<input id="file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+  <label class="btn primary">사진·영상 올리기<input id="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"></label>
   <select id="pose" aria-label="동작 선택"></select>
   <button id="side"></button>
   <button id="mirror" aria-pressed="false">좌우 반전</button>
   <button id="grid" aria-pressed="false">격자</button>
   <button id="redo" disabled>AI 다시 인식</button>
-  <button id="save" disabled>PNG 저장</button>
+  <button id="save" disabled>이미지 다운로드(PNG)</button>
+  <button id="history">수련 기록</button>
+  <button id="keep" disabled>샘플로 저장</button>
+</div>
+<div id="video" hidden>
+  <video id="vd" playsinline muted preload="metadata"></video>
+  <input id="time" type="range" min="0" step="0.01" value="0" aria-label="타임라인">
+  <div class="bar"><button id="play">재생</button><button id="back">-0.1초</button><button id="fwd">+0.1초</button><span id="clock"></span><button id="grab" class="primary">이 프레임 측정하기</button></div>
 </div>
 <div id="guide" aria-live="polite">점을 누르면 어디에 맞춰야 하는지 여기에 표시됩니다.</div>
 <div id="stage">
   <div id="empty">사진을 끌어다 놓거나 ‘사진 올리기’를 누르세요<br>JPG, PNG, WebP</div>
   <canvas id="cv"></canvas>
+  <button id="ref" aria-pressed="false" hidden>샘플</button>
 </div>
 <p id="status" role="status"></p>
+<details id="tiltBox"><summary>수평 보정</summary>
+  <input id="tilt" type="range" min="-15" max="15" step="0.5" value="0" aria-label="회전 각도">
+  <div class="bar"><span id="tiltVal">0°</span><button id="tilt0">0° 초기화</button></div>
+</details>
+<details><summary>비교 사진 겹쳐 보기</summary>
+  <div class="bar"><label class="btn">비교 사진 올리기<input id="cmpFile" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="cmpOn" aria-pressed="false" disabled>OFF</button></div>
+  <label>투명도(진하기) <input id="cmpA" type="range" max="100" value="40"></label>
+  <label>좌우 위치 <input id="cmpX" type="range" min="-50" max="50" value="0"></label>
+  <label>상하 위치 <input id="cmpY" type="range" min="-50" max="50" value="0"></label>
+  <label>크기 <input id="cmpS" type="range" min="50" max="200" value="100"></label>
+</details>
 <p id="tip"></p>
 <div id="cards"></div>
+<div id="record"><div class="bar"><input id="date" type="date" aria-label="날짜"><input id="memo" type="text" maxlength="60" placeholder="한 줄 메모"><button id="add" class="primary">현재 기록 저장</button></div></div>
+<dialog id="dlg">
+  <div class="bar"><select id="hPose" aria-label="그래프 동작"></select><button id="close">닫기</button></div>
+  <div style="height:230px;position:relative"><canvas id="chart" style="display:block;max-height:none;touch-action:auto"></canvas></div>
+  <div class="bar"><button id="export">백업(내보내기)</button><label class="btn">복원(불러오기)<input id="import" type="file" accept=".json,application/json"></label></div>
+  <p id="hMsg" role="status"></p>
+  <div id="list"></div>
+</dialog>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const cv=$('cv'),ctx=cv.getContext('2d');
@@ -75,7 +113,7 @@ function guide(q){
 }
 // 손가락에 가려지는 부분을 반대쪽 위에 확대해서 보여준다
 function loupe(u){
-  const p=view(drag.q),R=52*u,cx=p.x<cv.width/2?cv.width-R-6*u:R+6*u,cy=R+6*u;
+  const p=view(drag.q),R=52*u,cx=p.x<cv.width/2?cv.width-R-6*u:R+6*u,cy=R+50*u;
   ctx.save();
   ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip();
   ctx.fillStyle='#e9e7e1';ctx.fill();
@@ -170,7 +208,13 @@ function draw(exporting){
   if(mirror){ctx.translate(W,0);ctx.scale(-1,1);}
   ctx.drawImage(img,0,0);
   ctx.restore();
-  if(grid){
+  if(cmp&&cmpOn&&!exporting){
+    const z=Math.min(W/cmp.width,Hh/cmp.height)*$('cmpS').value/100,w=cmp.width*z,h=cmp.height*z;
+    ctx.globalAlpha=$('cmpA').value/100;
+    ctx.drawImage(cmp,(W-w)/2+W*$('cmpX').value/100,(Hh-h)/2+Hh*$('cmpY').value/100,w,h);
+    ctx.globalAlpha=1;
+  }
+  if(grid||(!exporting&&$('tiltBox').open)){
     const step=Math.min(W,Hh)/8;
     // 중앙선이 항상 있도록 가운데에서부터 긋는다
     for(let x=W/2%step;x<W;x+=step) line({x,y:0},{x,y:Hh},'rgba(255,255,255,.55)',u);
@@ -192,6 +236,8 @@ function draw(exporting){
     ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.arc(b.x,b.y,R,s,s+d,d<0);ctx.closePath();
     ctx.globalAlpha=.4;ctx.fillStyle=col;ctx.fill();ctx.globalAlpha=1;
   });
+  const ref=showRef?sample($('pose').value):null;
+  if(ref) res.forEach((r,i)=>{if(r&&r.deg!=null&&ref[i]!=null) ghost(r,ref[i],u)});
   // 관절점: 현재 동작에 쓰는 점은 크게, 나머지는 작게(저장 이미지에서는 제외)
   const used=new Set(metrics.flatMap(m=>m.p));
   const ids=$('pose').value=='free'?custom.map((_,i)=>'c'+(i+1)):Object.keys(JOINTS);
@@ -219,16 +265,62 @@ function draw(exporting){
     boxes.push({x,y,w});
     ctx.fillStyle=COLORS[i];ctx.fillRect(x-w/2,y-h/2,w,h);
     ctx.fillStyle='#fff';ctx.fillText(t,x,y+u);
+    if(ref&&ref[i]!=null){
+      const rt='샘플 '+ref[i].toFixed(1)+'°',rw=ctx.measureText(rt).width+14*u,ry=y+h;
+      boxes.push({x,y:ry,w:rw});
+      ctx.fillStyle='#ffd23f';ctx.fillRect(x-rw/2,ry-h/2,rw,h);
+      ctx.fillStyle='#2e302c';ctx.fillText(rt,x,ry+u);
+    }
   });
   if(drag&&!exporting) loupe(u);
+  refButton();
   $('cards').innerHTML=metrics.map((m,i)=>{
     const r=res[i],val=r&&r.deg!=null?r.deg.toFixed(1)+'°':'–';
     const sideName=m.t=='J'&&m.p[1][0]!='c'?(m.p[1][0]=='L'?'왼쪽 ':'오른쪽 '):'';
     const parts=m.t=='J'&&m.p[0][0]!='c'?m.p.map(p=>NAMES[p[1]]).join('-'):'';
-    return `<div class="c" style="border-color:${COLORS[i]}">${sideName}${m.n}<b>${val}</b><small>${parts}</small></div>`;
+    return `<div class="c" style="border-color:${COLORS[i]}">${sideName}${m.n}<b>${val}</b><small>${parts}</small>${ref&&ref[i]!=null?`<br><small>샘플 ${ref[i].toFixed(1)}°${r&&r.deg!=null?` · 차이 ${r.deg>=ref[i]?'+':''}${(r.deg-ref[i]).toFixed(1)}°`:''}</small>`:''}</div>`;
   }).join('');
 }
 
+// 자세별 샘플 각도(측정 항목 순서)
+const BUILTIN={down:[175.1,90.1,177.5]};
+const KEY=k=>'yoga-sample-'+k;
+let showRef=false;
+function sample(k){
+  try{
+    const mine=JSON.parse(localStorage.getItem(KEY(k)));
+    if(mine) return mine.v;
+  }catch(e){}
+  return BUILTIN[k];
+}
+function refButton(){
+  const k=$('pose').value,b=$('ref');
+  $('keep').disabled=!img||k=='free';
+  b.hidden=!img||k=='free';
+  b.setAttribute('aria-pressed',showRef);
+  b.style.top=cv.offsetTop+8+'px';
+  b.style.left=cv.offsetLeft+cv.offsetWidth-b.offsetWidth-8+'px';
+}
+// 지금 관절 위치와 방향은 그대로 두고, 샘플 각도일 때의 선을 점선으로 그린다
+function ghost(r,deg,u){
+  const {a,b,c}=r;
+  const s=Math.atan2(a.y-b.y,a.x-b.x),d=Math.atan2(c.y-b.y,c.x-b.x)-s;
+  const t=s+(Math.sin(d)<0?-1:1)*deg*Math.PI/180,len=Math.hypot(c.x-b.x,c.y-b.y);
+  const end={x:b.x+len*Math.cos(t),y:b.y+len*Math.sin(t)};
+  ctx.setLineDash([9*u,6*u]);
+  line(b,end,'#2e302c',5*u);line(b,end,'#ffd23f',3*u);
+  ctx.setLineDash([]);
+}
+function keepSample(){
+  const k=$('pose').value;
+  if(sample(k)&&!confirm('이 자세의 샘플을 지금 각도로 바꿀까요?')) return;
+  const v=pose().m(side).map(m=>measure(m)?.deg??null);
+  try{
+    localStorage.setItem(KEY(k),JSON.stringify({v}));
+    $('status').textContent='지금 각도를 샘플로 저장했습니다. 이 기기의 브라우저에만 보관됩니다.';
+  }catch(e){$('status').textContent='저장하지 못했습니다. 브라우저 저장 공간을 확인해 주세요.'}
+  draw();
+}
 function ui(){
   const p=pose();
   $('side').hidden=!p.side;
@@ -246,13 +338,13 @@ function loadModel(){
 }
 
 async function detect(){
-  const my=++job,target=img;
+  const my=++job;
   edited=false;
   $('status').textContent='AI가 관절을 찾는 중입니다. 지금 바로 직접 옮겨도 됩니다.';
   try{
     const model=await Promise.race([loadModel(),new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),30000))]);
     if(my!=job) return;
-    const found=model.detect(target).landmarks[0];
+    const target=img,found=model.detect(target).landmarks[0];
     if(edited){$('status').textContent='직접 조정한 위치를 유지합니다.';return}
     if(!found){$('status').textContent='사람을 찾지 못했습니다. 점을 끌어 관절에 맞춰 주세요.';return}
     for(const id in JOINTS){
@@ -267,27 +359,96 @@ async function detect(){
   }
 }
 
-function load(file){
-  if(!file) return;
-  if(!/^image\/(jpeg|png|webp)$/.test(file.type)){
-    $('status').textContent='JPG, PNG, WebP 파일을 선택해 주세요.';return;
-  }
+let base=null,tilt=0,cmp=null,cmpOn=false,videoUrl='';
+const say=t=>$('status').textContent=t;
+function shrink(src,w,h){
+  const k=Math.min(1,3072/Math.max(w,h)),c=document.createElement('canvas');
+  c.width=Math.round(w*k);c.height=Math.round(h*k);
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+  return c;
+}
+function readImage(file,done){
+  if(!/^image\/(jpeg|png|webp)$/.test(file.type)) return say('JPG, PNG, WebP 파일을 선택해 주세요.');
   const url=URL.createObjectURL(file),im=new Image();
-  im.onload=()=>{
-    const k=Math.min(1,2048/Math.max(im.width,im.height));
-    img=document.createElement('canvas');
-    img.width=cv.width=Math.round(im.width*k);
-    img.height=cv.height=Math.round(im.height*k);
-    img.getContext('2d').drawImage(im,0,0,img.width,img.height);
-    URL.revokeObjectURL(url);
-    custom=[];drag=null;
-    $('empty').hidden=true;cv.style.display='block';
-    $('save').disabled=$('redo').disabled=false;
-    defaults();draw();detect();
-  };
-  im.onerror=()=>{URL.revokeObjectURL(url);$('status').textContent='사진을 열 수 없습니다. 다른 파일을 선택해 주세요.'};
+  im.onload=()=>{done(shrink(im,im.width,im.height));URL.revokeObjectURL(url)};
+  im.onerror=()=>{URL.revokeObjectURL(url);say('사진을 열 수 없습니다.')};
   im.src=url;
 }
+function setImage(c){
+  base=img=c;tilt=0;$('tilt').value=0;$('tiltVal').textContent='0°';
+  cv.width=c.width;cv.height=c.height;
+  custom=[];drag=null;
+  $('empty').hidden=true;cv.style.display='block';
+  $('save').disabled=$('redo').disabled=false;
+  defaults();draw();detect();
+}
+// 화면에서 시계 방향이 +. 관절점도 같은 만큼 돌려 좌표를 맞춘다
+function rotate(val){
+  $('tiltVal').textContent=val+'°';
+  if(!base) return;
+  const r=(mirror?-val:val)*Math.PI/180,d=r-tilt,W=base.width,H=base.height;
+  const c=document.createElement('canvas');
+  c.width=Math.ceil(W*Math.abs(Math.cos(r))+H*Math.abs(Math.sin(r)));
+  c.height=Math.ceil(W*Math.abs(Math.sin(r))+H*Math.abs(Math.cos(r)));
+  const g=c.getContext('2d');
+  g.fillStyle='#e9e7e1';g.fillRect(0,0,c.width,c.height);
+  g.translate(c.width/2,c.height/2);g.rotate(r);g.drawImage(base,-W/2,-H/2);
+  [...Object.values(pts),...custom].forEach(q=>{
+    const x=q.x-img.width/2,y=q.y-img.height/2;
+    q.x=c.width/2+x*Math.cos(d)-y*Math.sin(d);
+    q.y=c.height/2+x*Math.sin(d)+y*Math.cos(d);
+  });
+  img=c;tilt=r;cv.width=c.width;cv.height=c.height;draw();
+}
+$('tilt').oninput=e=>rotate(+e.target.value);
+$('tilt0').onclick=()=>{$('tilt').value=0;rotate(0)};
+$('tiltBox').ontoggle=()=>draw();
+
+const vd=$('vd');
+function closeVideo(){
+  vd.pause();vd.removeAttribute('src');vd.load();
+  if(videoUrl) URL.revokeObjectURL(videoUrl);
+  videoUrl='';$('video').hidden=true;
+}
+function load(file){
+  if(!file) return;
+  closeVideo();
+  if(!/^video\/(mp4|quicktime|webm)$/.test(file.type)) return readImage(file,setImage);
+  videoUrl=URL.createObjectURL(file);
+  $('video').hidden=false;$('time').value=0;vd.muted=true;vd.src=videoUrl;
+  say('원하는 장면에서 ‘이 프레임 측정하기’를 눌러 주세요.');
+}
+const clock=()=>{$('time').value=vd.currentTime;$('clock').textContent=vd.currentTime.toFixed(1)+' / '+(vd.duration||0).toFixed(1)+'초'};
+vd.onloadedmetadata=()=>{
+  $('time').max=vd.duration;
+  // iOS는 한 번 재생해야 첫 화면이 그려진다
+  vd.play().then(()=>{vd.pause();vd.currentTime=.01}).catch(()=>{vd.currentTime=.01});
+};
+vd.ontimeupdate=vd.onseeked=clock;
+vd.onplay=()=>$('play').textContent='일시정지';
+vd.onpause=()=>$('play').textContent='재생';
+vd.onerror=()=>{if(videoUrl) say('이 영상은 브라우저에서 재생할 수 없습니다. MP4로 바꿔서 시도해 주세요.')};
+$('play').onclick=()=>vd.paused?vd.play():vd.pause();
+const seek=t=>{vd.pause();vd.currentTime=Math.max(0,Math.min(vd.duration||0,t))};
+$('time').oninput=e=>seek(+e.target.value);
+$('back').onclick=()=>seek(vd.currentTime-.1);
+$('fwd').onclick=()=>seek(vd.currentTime+.1);
+$('grab').onclick=()=>{
+  if(vd.seeking||vd.readyState<2) return say('장면을 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요.');
+  const c=shrink(vd,vd.videoWidth,vd.videoHeight);
+  closeVideo();setImage(c);
+};
+
+$('cmpFile').onchange=e=>{
+  const f=e.target.files[0];e.target.value='';
+  if(f) readImage(f,c=>{cmp=c;cmpOn=true;cmpButton()});
+};
+function cmpButton(){
+  $('cmpOn').disabled=!cmp;$('cmpOn').textContent=cmpOn?'ON':'OFF';
+  $('cmpOn').setAttribute('aria-pressed',cmpOn);draw();
+}
+$('cmpOn').onclick=()=>{cmpOn=!cmpOn;cmpButton()};
+['cmpA','cmpX','cmpY','cmpS'].forEach(id=>$(id).oninput=()=>draw());
 
 // 포인터 위치를 원본 사진 좌표로 변환
 function pos(e){
@@ -331,19 +492,98 @@ cv.addEventListener('pointermove',e=>{
 $('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
 $('pose').onchange=ui;
 $('side').onclick=()=>{side=side=='L'?'R':'L';ui()};
-$('mirror').onclick=e=>{mirror=!mirror;e.target.setAttribute('aria-pressed',mirror);draw()};
+$('mirror').onclick=e=>{mirror=!mirror;$('tilt').value=-$('tilt').value;$('tiltVal').textContent=$('tilt').value+'°';e.target.setAttribute('aria-pressed',mirror);draw()};
 $('grid').onclick=e=>{grid=!grid;e.target.setAttribute('aria-pressed',grid);draw()};
 $('redo').onclick=detect;
+$('keep').onclick=keepSample;
+$('ref').onclick=()=>{
+  showRef=!showRef;
+  if(showRef&&!sample($('pose').value)){
+    showRef=false;
+    $('status').textContent='이 자세는 아직 샘플이 없습니다. 잘 된 사진의 점을 맞춘 뒤 ‘샘플로 저장’을 눌러 주세요.';
+  }
+  draw();
+};
+const SANS={down:'Adho Mukha Svanasana',war:'Virabhadrasana II',plank:'Chaturanga / Plank',tri:'Trikonasana',fold:'Uttanasana / Paschimottanasana',free:'Custom'};
+$('date').value=new Date().toLocaleDateString('sv');
+const current=()=>pose().m(side).map(m=>({n:m.n,d:measure(m)?.deg})).filter(x=>x.d!=null);
 $('save').onclick=()=>{
   draw(true);
-  cv.toBlob(b=>{
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(b);
-    a.download=`yoga-${$('pose').value}-${new Date().toLocaleDateString('sv')}.png`;
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  },'image/png');
+  const W=Math.max(1080,cv.width),z=W/cv.width,ph=Math.round(cv.height*z),f=Math.round(W/38),pad=f;
+  const o=document.createElement('canvas'),g=o.getContext('2d');
+  g.font=`${f}px system-ui,sans-serif`;
+  const wrap=t=>{const out=[''];for(const ch of t){if(g.measureText(out.at(-1)+ch).width>W-pad*2) out.push('');out[out.length-1]+=ch}return out};
+  const rows=[
+    ...wrap(`${$('date').value.replaceAll('-','.')}   ${pose().name} · ${SANS[$('pose').value]}`),
+    ...wrap(current().map(x=>`${x.n} ${x.d.toFixed(1)}°`).join(' | ')),
+    ...($('memo').value.trim()?wrap($('memo').value.trim()):[])];
+  o.width=W;o.height=ph+Math.round(rows.length*f*1.6+pad*1.6);
+  g.fillStyle='#fff';g.fillRect(0,0,W,o.height);
+  g.drawImage(cv,0,0,W,ph);
+  g.fillStyle='#54705a';g.fillRect(0,ph,W,f/3);
+  g.fillStyle='#2e302c';g.font=`${f}px system-ui,sans-serif`;g.textBaseline='top';
+  rows.forEach((t,i)=>g.fillText(t,pad,ph+pad+i*f*1.6));
   draw();
+  o.toBlob(b=>download(b,`yoga-${$('pose').value}-${$('date').value}.png`),'image/png');
+};
+function download(blob,name){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+const RKEY='yoga-records';
+// 읽기에 실패하면 예외를 그대로 두어 기존 기록을 덮어쓰지 않는다
+const records=()=>JSON.parse(localStorage.getItem(RKEY)||'[]');
+const store=list=>localStorage.setItem(RKEY,JSON.stringify(list));
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const valid=r=>r&&typeof r.id=='string'&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&r.pose in POSES&&r.values&&Object.values(r.values).every(Number.isFinite);
+$('add').onclick=()=>{
+  const v=current();
+  if(!img||!v.length) return say('측정한 각도가 있어야 저장할 수 있습니다.');
+  if(!$('date').value) return say('날짜를 입력해 주세요.');
+  try{
+    store([...records(),{id:String(Date.now()),date:$('date').value,pose:$('pose').value,poseName:pose().name,side,values:Object.fromEntries(v.map(x=>[x.n,+x.d.toFixed(1)])),memo:$('memo').value.trim()}]);
+    say('기록을 저장했습니다.');
+  }catch(e){say('저장하지 못했습니다. 브라우저 저장 공간을 확인해 주세요.')}
+};
+let chart=null;
+for(const k in POSES) $('hPose').add(new Option(POSES[k].name,k));
+function showRecords(){
+  let all;
+  try{all=records().filter(valid)}catch(e){$('hMsg').textContent='저장된 기록을 읽지 못했습니다.';return}
+  const list=all.filter(r=>r.pose==$('hPose').value).sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+  chart?.destroy();chart=null;
+  if(window.Chart&&list.length){
+    const names=[...new Set(list.flatMap(r=>Object.keys(r.values)))];
+    chart=new Chart($('chart'),{type:'line',
+      data:{labels:list.map(r=>r.date.slice(5)),datasets:names.map((n,i)=>({label:n,data:list.map(r=>r.values[n]??null),borderColor:COLORS[i%4],backgroundColor:COLORS[i%4],spanGaps:true}))},
+      options:{maintainAspectRatio:false,animation:false}});
+  }
+  $('hMsg').textContent=!list.length?'이 동작의 기록이 아직 없습니다.':window.Chart?'':'그래프를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.';
+  $('list').innerHTML=list.slice().reverse().map(r=>`<div class="row"><span><b>${esc(r.date)}</b> ${r.side=='R'?'오른쪽':'왼쪽'}<br>${Object.entries(r.values).map(([n,d])=>`${esc(n)} ${d}°`).join(' · ')}<br>${esc(r.memo)}</span><button data-id="${esc(r.id)}">삭제</button></div>`).join('');
+}
+$('history').onclick=()=>{$('hPose').value=$('pose').value;$('dlg').showModal();showRecords()};
+$('hPose').onchange=showRecords;
+$('close').onclick=()=>$('dlg').close();
+$('list').onclick=e=>{
+  const id=e.target.dataset.id;
+  if(id&&confirm('이 기록을 삭제할까요?')){store(records().filter(r=>r.id!==id));showRecords()}
+};
+$('export').onclick=()=>{
+  try{download(new Blob([JSON.stringify(records(),null,2)],{type:'application/json'}),`yoga-records-${new Date().toLocaleDateString('sv')}.json`)}
+  catch(e){$('hMsg').textContent='백업하지 못했습니다.'}
+};
+$('import').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';
+  if(!f) return;
+  try{
+    const add=JSON.parse(await f.text()).filter(valid);
+    if(!add.length) throw 0;
+    // 같은 id는 백업 파일 내용으로 합친다
+    store([...new Map([...records(),...add].map(r=>[r.id,r])).values()]);
+    showRecords();$('hMsg').textContent=add.length+'건을 복원했습니다.';
+  }catch(err){$('hMsg').textContent='복원하지 못했습니다. 이 앱에서 내보낸 .json 파일인지 확인해 주세요.'}
 };
 const stage=$('stage');
 stage.ondragover=e=>{e.preventDefault();stage.classList.add('over')};
